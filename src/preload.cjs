@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld("talkernDesktop", {
   notify: (notification) => ipcRenderer.send("notify", notification),
   /** Descargar un archivo (dirección firmada): la app lo guarda en Descargas y avisa al terminar (TK-098). */
   download: (url) => ipcRenderer.send("download", String(url)),
+  /** El tema elegido en Talkern (TK-127): las páginas propias de la app y el fondo de la ventana lo siguen. */
+  setTheme: (theme) => ipcRenderer.send("theme", String(theme)),
   /** La web atendió un «navigate»; si no lo confirma nadie, la app carga la dirección (TK-075). */
   navigated: () => ipcRenderer.send("navigated"),
   /** La app pide navegar (enlace talkern://, aviso pulsado). Devuelve cómo dejar de escuchar. */

@@ -89,7 +89,7 @@ test("el puente expone la versión y lo nuevo de la fase 5 (TK-054, TK-055), y u
     return d ? { version: d.version, keys: Object.keys(d).sort(), badge: typeof (navigator as unknown as { setAppBadge?: unknown }).setAppBadge } : null;
   });
   expect(bridge?.version).toMatch(/^\d+\.\d+\.\d+/);
-  expect(bridge?.keys).toEqual(["download", "focus", "navigated", "notify", "onNavigate", "onState", "platform", "setBadge", "setCallActive", "version"]);
+  expect(bridge?.keys).toEqual(["download", "focus", "navigated", "notify", "onNavigate", "onState", "platform", "setBadge", "setCallActive", "setTheme", "version"]);
   // La app descarga con su propio motor (nada sale al navegador): se comprueba que downloadURL recibe la dirección.
   const downloads = await app.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0];
@@ -106,5 +106,26 @@ test("el puente expone la versión y lo nuevo de la fase 5 (TK-054, TK-055), y u
   await page.evaluate(() => (window as unknown as { talkernDesktop: { download: (u: string) => void } }).talkernDesktop.download("smb://servidor/x"));
   await expect.poll(() => app.evaluate(() => (globalThis as unknown as { __downloads: string[] }).__downloads)).toEqual(["https://files.example.com/adjunto.pdf?download=1"]);
   expect(await external()).toEqual([]);
+  await app.close();
+});
+
+test("los menús van en el idioma de la persona (TK-084), hay «Cerrar ventana» (TK-085) y el tema elegido en Talkern manda (TK-127)", async () => {
+  const { app, page } = await launch();
+  const menu = await app.evaluate(({ Menu, app: electronApp }) => {
+    const top = Menu.getApplicationMenu()?.items ?? [];
+    const labels = (items: Electron.MenuItem[]): string[] => items.flatMap((item) => [item.label, ...(item.submenu ? labels(item.submenu.items) : [])]);
+    return { english: electronApp.getLocale().toLowerCase().startsWith("en"), labels: labels(top), roles: top.flatMap((item) => item.submenu?.items.map((sub) => sub.role ?? "") ?? []) };
+  });
+  // Ni una etiqueta en el otro idioma: todo lo que se ve sale de la tabla de textos.
+  const foreign = menu.english ? ["Edición", "Ver", "Ayuda", "Ajustes", "Buscar actualizaciones"] : ["Edit", "View", "Help", "Undo", "Minimize", "Zoom In", "Toggle Full Screen"];
+  expect(menu.labels.filter((label) => foreign.includes(label))).toEqual([]);
+  expect(menu.labels).toContain(menu.english ? "Edit" : "Edición");
+  expect(menu.roles).toContain("close");
+  // El tema llega por el puente y cambia el de las páginas propias; en el arranque siguiente se recuerda.
+  await page.evaluate(() => (window as unknown as { talkernDesktop: { setTheme: (t: string) => void } }).talkernDesktop.setTheme("dark"));
+  await expect.poll(() => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)).toBe("dark");
+  await page.evaluate(() => (window as unknown as { talkernDesktop: { setTheme: (t: string) => void } }).talkernDesktop.setTheme("fuchsia"));
+  await page.evaluate(() => (window as unknown as { talkernDesktop: { setTheme: (t: string) => void } }).talkernDesktop.setTheme("light"));
+  await expect.poll(() => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)).toBe("light");
   await app.close();
 });

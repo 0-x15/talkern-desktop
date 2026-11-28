@@ -2,7 +2,7 @@
 // Una ventana que carga Talkern web; aquí vive solo lo que el navegador no puede dar:
 // bandeja, globo de no leídos, enlaces talkern://, permisos de medios, compartir
 // pantalla, descargas, actualización automática.
-import { app, BrowserWindow, Menu, Tray, Notification, nativeImage, shell, session, ipcMain, desktopCapturer, nativeTheme, powerMonitor, dialog } from "electron";
+import { app, BrowserWindow, Menu, Tray, Notification, nativeImage, shell, session, ipcMain, desktopCapturer, nativeTheme, powerMonitor, dialog, clipboard } from "electron";
 import path from "node:path";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -40,6 +40,18 @@ const T = {
     quitNo: "Seguir en la reunión",
     inCall: "Talkern · en una reunión",
     share: "Compartir pantalla",
+    // Menús (fase 7b-3 de la auditoría, TK-084): también las etiquetas de los roles, que Electron solo trae en inglés.
+    file: "Archivo", edit: "Edición", view: "Ver", window: "Ventana", help: "Ayuda", settings: "Ajustes",
+    about: "Acerca de Talkern", services: "Servicios", hide: "Ocultar Talkern", hideOthers: "Ocultar los demás", unhide: "Mostrar todo", quit: "Salir de Talkern",
+    undo: "Deshacer", redo: "Rehacer", cut: "Cortar", copy: "Copiar", paste: "Pegar", pasteAndMatchStyle: "Pegar con el mismo estilo", selectAll: "Seleccionar todo",
+    home: "Inicio de Talkern", back: "Atrás", forward: "Adelante", reload: "Recargar", resetZoom: "Tamaño real", zoomIn: "Acercar", zoomOut: "Alejar", fullscreen: "Pantalla completa",
+    minimize: "Minimizar", zoom: "Zoom", front: "Traer todo al frente", close: "Cerrar ventana",
+    closeToTray: "Al cerrar la ventana, seguir en la bandeja", launchAtLogin: "Abrir Talkern al iniciar sesión en el ordenador",
+    launchAtLoginStore: "Abrir al iniciar sesión: en Configuración de Windows → Aplicaciones → Inicio",
+    updatesFromStore: "Las versiones nuevas llegan desde Microsoft Store", beta: "Recibir versiones beta",
+    storeUpdates: "Actualizaciones en Microsoft Store", checkUpdates: "Buscar actualizaciones", version: "Versión",
+    trayOpen: "Abrir Talkern", trayQuit: "Salir", noSuggestions: "Sin sugerencias", addToDictionary: "Añadir al diccionario",
+    copyLink: "Copiar enlace", openLink: "Abrir enlace", copyImage: "Copiar imagen", saveImage: "Guardar imagen",
   },
   en: {
     downloaded: "Downloaded",
@@ -51,13 +63,29 @@ const T = {
     quitNo: "Stay in the meeting",
     inCall: "Talkern · in a meeting",
     share: "Share screen",
+    file: "File", edit: "Edit", view: "View", window: "Window", help: "Help", settings: "Settings",
+    about: "About Talkern", services: "Services", hide: "Hide Talkern", hideOthers: "Hide Others", unhide: "Show All", quit: "Quit Talkern",
+    undo: "Undo", redo: "Redo", cut: "Cut", copy: "Copy", paste: "Paste", pasteAndMatchStyle: "Paste and Match Style", selectAll: "Select All",
+    home: "Talkern Home", back: "Back", forward: "Forward", reload: "Reload", resetZoom: "Actual Size", zoomIn: "Zoom In", zoomOut: "Zoom Out", fullscreen: "Toggle Full Screen",
+    minimize: "Minimize", zoom: "Zoom", front: "Bring All to Front", close: "Close Window",
+    closeToTray: "Keep running in the tray when the window closes", launchAtLogin: "Open Talkern when you sign in to the computer",
+    launchAtLoginStore: "Open at sign-in: Windows Settings → Apps → Startup",
+    updatesFromStore: "New versions come from the Microsoft Store", beta: "Get beta versions",
+    storeUpdates: "Updates in the Microsoft Store", checkUpdates: "Check for updates", version: "Version",
+    trayOpen: "Open Talkern", trayQuit: "Quit", noSuggestions: "No suggestions", addToDictionary: "Add to dictionary",
+    copyLink: "Copy link", openLink: "Open link", copyImage: "Copy image", saveImage: "Save image",
   },
 };
 const t = (key) => T[lang][key] ?? T.es[key];
 
 // Ajustes de la app (nunca tokens: la sesión vive en el almacén de cookies de Electron, cifrado).
 const SETTINGS_FILE = () => path.join(app.getPath("userData"), "ajustes.json");
-const DEFAULT_SETTINGS = { closeToTray: true, launchAtLogin: false, channel: "latest", bounds: null, maximized: false };
+const DEFAULT_SETTINGS = { closeToTray: true, launchAtLogin: false, channel: "latest", bounds: null, maximized: false, theme: "system" };
+const THEMES = new Set(["light", "dark", "system"]);
+/** El tema elegido en Talkern (fase 7b-3 de la auditoría, TK-127): nativeTheme lo aplica a prefers-color-scheme de las páginas propias y al fondo. */
+function applyTheme(theme) {
+  nativeTheme.themeSource = THEMES.has(theme) ? theme : "system";
+}
 // Instalada desde Microsoft Store (paquete MSIX): las actualizaciones las trae la tienda (sin electron-updater),
 // y el arranque con el sistema se controla en Configuración de Windows → Aplicaciones → Inicio.
 const FROM_STORE = Boolean(process.windowsStore);
@@ -261,16 +289,29 @@ function createWindow() {
       for (const suggestion of suggestions) {
         items.push({ label: suggestion, click: () => win.webContents.replaceMisspelling(suggestion) });
       }
-      if (suggestions.length === 0) items.push({ label: "Sin sugerencias", enabled: false });
+      if (suggestions.length === 0) items.push({ label: t("noSuggestions"), enabled: false });
       items.push({ type: "separator" });
-      items.push({ label: "Añadir al diccionario", click: () => win.webContents.session.addWordToSpellCheckerDictionary(params.misspelledWord) });
+      items.push({ label: t("addToDictionary"), click: () => win.webContents.session.addWordToSpellCheckerDictionary(params.misspelledWord) });
+      items.push({ type: "separator" });
+    }
+    // Enlaces e imágenes (fase 7b-3 de la auditoría, TK-103): como en Slack y Discord, copiar o abrir el enlace y copiar o
+    // guardar la imagen. Un enlace de Talkern se abre en la app; el resto, en el navegador del sistema (TK-035).
+    if (params.linkURL && /^(https?|mailto|tel):/i.test(params.linkURL)) {
+      items.push({ label: t("copyLink"), click: () => clipboard.writeText(params.linkURL) });
+      items.push({ label: t("openLink"), click: () => (isSiteUrl(params.linkURL) ? openInApp(params.linkURL) : openExternal(params.linkURL)) });
+      items.push({ type: "separator" });
+    }
+    if (params.mediaType === "image" && params.srcURL) {
+      items.push({ label: t("copyImage"), click: () => win.webContents.copyImageAt(params.x, params.y) });
+      if (/^https?:/i.test(params.srcURL)) items.push({ label: t("saveImage"), click: () => download(params.srcURL) });
       items.push({ type: "separator" });
     }
     if (params.isEditable) {
-      items.push({ role: "cut", enabled: params.editFlags.canCut }, { role: "copy", enabled: params.editFlags.canCopy }, { role: "paste", enabled: params.editFlags.canPaste });
+      items.push({ role: "cut", label: t("cut"), enabled: params.editFlags.canCut }, { role: "copy", label: t("copy"), enabled: params.editFlags.canCopy }, { role: "paste", label: t("paste"), enabled: params.editFlags.canPaste });
     } else if (params.selectionText.trim()) {
-      items.push({ role: "copy" });
+      items.push({ role: "copy", label: t("copy") });
     }
+    while (items.length && items[items.length - 1].type === "separator") items.pop();
     if (items.length === 0) return;
     Menu.buildFromTemplate(items).popup({ window: win });
   });
@@ -387,9 +428,9 @@ function createTray() {
   tray.setToolTip("Talkern");
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: "Abrir Talkern", click: showWindow },
+      { label: t("trayOpen"), click: showWindow },
       { type: "separator" },
-      { label: "Salir", click: () => void quitFromMenu() },
+      { label: t("trayQuit"), click: () => void quitFromMenu() },
     ]),
   );
   tray.on("click", showWindow);
@@ -416,14 +457,14 @@ function setBadge(value) {
 
 function settingsMenu() {
   return {
-    label: "Ajustes",
+    label: t("settings"),
     submenu: [
       // En Mac cerrar la ventana nunca sale de la app (es lo normal en ese sistema): la opción no se enseña (TK-056).
-      ...(isMac ? [] : [{ label: "Al cerrar la ventana, seguir en la bandeja", type: "checkbox", checked: settings.closeToTray, click: (item) => saveSettings({ closeToTray: item.checked }) }]),
+      ...(isMac ? [] : [{ label: t("closeToTray"), type: "checkbox", checked: settings.closeToTray, click: (item) => saveSettings({ closeToTray: item.checked }) }]),
       FROM_STORE
-        ? { label: "Abrir al iniciar sesión: en Configuración de Windows → Aplicaciones → Inicio", enabled: false }
+        ? { label: t("launchAtLoginStore"), enabled: false }
         : {
-            label: "Abrir Talkern al iniciar sesión en el ordenador",
+            label: t("launchAtLogin"),
             type: "checkbox",
             checked: settings.launchAtLogin,
             click: (item) => {
@@ -433,8 +474,8 @@ function settingsMenu() {
           },
       { type: "separator" },
       FROM_STORE
-        ? { label: "Las versiones nuevas llegan desde Microsoft Store", enabled: false }
-        : { label: "Recibir versiones beta", type: "checkbox", checked: settings.channel === "beta", click: (item) => { saveSettings({ channel: item.checked ? "beta" : "latest" }); autoUpdater.channel = settings.channel; autoUpdater.allowPrerelease = item.checked; } },
+        ? { label: t("updatesFromStore"), enabled: false }
+        : { label: t("beta"), type: "checkbox", checked: settings.channel === "beta", click: (item) => { saveSettings({ channel: item.checked ? "beta" : "latest" }); autoUpdater.channel = settings.channel; autoUpdater.allowPrerelease = item.checked; } },
     ],
   };
 }
@@ -442,33 +483,58 @@ function settingsMenu() {
 function buildMenu() {
   const history = () => win?.webContents.navigationHistory;
   const template = [
-    ...(isMac ? [{ label: app.name, submenu: [{ role: "about" }, { type: "separator" }, { role: "services" }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { label: "Salir de Talkern", accelerator: "Command+Q", click: () => void quitFromMenu() }] }] : []),
-    { label: "Edición", role: "editMenu" },
+    ...(isMac
+      ? [
+          { label: app.name, submenu: [{ role: "about", label: t("about") }, { type: "separator" }, { role: "services", label: t("services") }, { type: "separator" }, { role: "hide", label: t("hide") }, { role: "hideOthers", label: t("hideOthers") }, { role: "unhide", label: t("unhide") }, { type: "separator" }, { role: "quit", label: t("quit") }] },
+          // Archivo (fase 7b-3 de la auditoría, TK-085): «Cerrar ventana» con Cmd+W, como cualquier app de Mac.
+          { label: t("file"), submenu: [{ role: "close", label: t("close") }] },
+        ]
+      : []),
     {
-      label: "Ver",
+      label: t("edit"),
       submenu: [
-        { label: "Inicio de Talkern", accelerator: "CmdOrCtrl+Shift+H", click: () => openInApp(`${SITE}/app`) },
-        // Atrás y Adelante (TK-036): una página abierta desde un enlace de la app se deshace como en el navegador.
-        { label: "Atrás", accelerator: isMac ? "Command+[" : "Alt+Left", click: () => { if (history()?.canGoBack()) history().goBack(); } },
-        { label: "Adelante", accelerator: isMac ? "Command+]" : "Alt+Right", click: () => { if (history()?.canGoForward()) history().goForward(); } },
-        { role: "reload" },
-        settingsMenu(),
+        { role: "undo", label: t("undo") },
+        { role: "redo", label: t("redo") },
         { type: "separator" },
-        { role: "resetZoom" },
-        { role: "zoomIn" },
-        { role: "zoomOut" },
-        { type: "separator" },
-        { role: "togglefullscreen" },
+        { role: "cut", label: t("cut") },
+        { role: "copy", label: t("copy") },
+        { role: "paste", label: t("paste") },
+        ...(isMac ? [{ role: "pasteAndMatchStyle", label: t("pasteAndMatchStyle") }] : []),
+        { role: "selectAll", label: t("selectAll") },
       ],
     },
-    { role: "windowMenu" },
     {
-      label: "Ayuda",
+      label: t("view"),
+      submenu: [
+        { label: t("home"), accelerator: "CmdOrCtrl+Shift+H", click: () => openInApp(`${SITE}/app`) },
+        // Atrás y Adelante (TK-036): una página abierta desde un enlace de la app se deshace como en el navegador.
+        { label: t("back"), accelerator: isMac ? "Command+[" : "Alt+Left", click: () => { if (history()?.canGoBack()) history().goBack(); } },
+        { label: t("forward"), accelerator: isMac ? "Command+]" : "Alt+Right", click: () => { if (history()?.canGoForward()) history().goForward(); } },
+        { role: "reload", label: t("reload") },
+        settingsMenu(),
+        { type: "separator" },
+        { role: "resetZoom", label: t("resetZoom") },
+        { role: "zoomIn", label: t("zoomIn") },
+        { role: "zoomOut", label: t("zoomOut") },
+        { type: "separator" },
+        { role: "togglefullscreen", label: t("fullscreen") },
+      ],
+    },
+    {
+      label: t("window"),
+      role: "windowMenu",
+      submenu: [
+        { role: "minimize", label: t("minimize") },
+        ...(isMac ? [{ role: "zoom", label: t("zoom") }, { type: "separator" }, { role: "front", label: t("front") }] : [{ role: "close", label: t("close") }]),
+      ],
+    },
+    {
+      label: t("help"),
       submenu: [
         FROM_STORE
-          ? { label: "Actualizaciones en Microsoft Store", click: () => openExternal(STORE_UPDATES_URL) || shell.openExternal(STORE_UPDATES_URL) }
-          : { label: "Buscar actualizaciones", click: () => autoUpdater.checkForUpdatesAndNotify().catch(() => {}) },
-        { label: `Versión ${app.getVersion()}`, enabled: false },
+          ? { label: t("storeUpdates"), click: () => openExternal(STORE_UPDATES_URL) || shell.openExternal(STORE_UPDATES_URL) }
+          : { label: t("checkUpdates"), click: () => autoUpdater.checkForUpdatesAndNotify().catch(() => {}) },
+        { label: `${t("version")} ${app.getVersion()}`, enabled: false },
       ],
     },
   ];
@@ -549,6 +615,7 @@ app.whenReady().then(() => {
   });
   if (!app.isDefaultProtocolClient("talkern")) app.setAsDefaultProtocolClient("talkern");
   loadSettings();
+  applyTheme(settings.theme);
   buildMenu();
   createWindow();
   createTray();
@@ -568,6 +635,12 @@ app.whenReady().then(() => {
   });
   ipcMain.on("download", (event, url) => {
     if (fromSite(event) && typeof url === "string") download(url);
+  });
+  // El tema elegido en Talkern (TK-127): se aplica y se recuerda para el arranque siguiente.
+  ipcMain.on("theme", (event, theme) => {
+    if (!fromSite(event) || !THEMES.has(theme)) return;
+    applyTheme(theme);
+    saveSettings({ theme });
   });
   // La web confirma que atendió un «navigate»: si no llega, navigateTo carga la dirección (TK-075).
   ipcMain.on("navigated", (event) => {
