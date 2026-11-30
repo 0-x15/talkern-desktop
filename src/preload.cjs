@@ -29,7 +29,7 @@ contextBridge.exposeInMainWorld("talkernDesktop", {
     ipcRenderer.on("navigate", handler);
     return () => ipcRenderer.removeListener("navigate", handler);
   },
-  /** Cambios de estado: focus, blur, suspend, resume, online, offline. */
+  /** Cambios de estado: focus, blur, suspend, resume, online, offline y active (el ordenador en uso, cada medio minuto). */
   onState: (callback) => {
     const handler = (_event, state) => callback(state);
     ipcRenderer.on("state", handler);

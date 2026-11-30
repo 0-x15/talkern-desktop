@@ -85,6 +85,24 @@ const THEMES = new Set(["light", "dark", "system"]);
 /** El tema elegido en Talkern (fase 7b-3 de la auditoría, TK-127): nativeTheme lo aplica a prefers-color-scheme de las páginas propias y al fondo. */
 function applyTheme(theme) {
   nativeTheme.themeSource = THEMES.has(theme) ? theme : "system";
+  refreshTitleBarOverlay();
+}
+/**
+ * Windows y Linux (2-12-2026, tras probar la app en un portátil con Windows): sin barra de título ni de menús del
+ * sistema, como Slack y Discord. La cabecera de la web es la barra de título (zona de arrastre) y el sistema pinta los
+ * botones de la ventana sobre ella, con los colores del tema (los del fondo y el texto de la cabecera de Talkern).
+ * Los menús siguen ahí: Alt los enseña.
+ */
+function overlayColors() {
+  return nativeTheme.shouldUseDarkColors ? { color: "#121316", symbolColor: "#e7e8ea", height: 48 } : { color: "#f5f7fa", symbolColor: "#101a35", height: 48 };
+}
+function refreshTitleBarOverlay() {
+  if (isMac || !win || win.isDestroyed()) return;
+  try {
+    win.setTitleBarOverlay(overlayColors());
+  } catch {
+    // Linux sin soporte de botones superpuestos: la ventana se queda como está.
+  }
 }
 // Instalada desde Microsoft Store (paquete MSIX): las actualizaciones las trae la tienda (sin electron-updater),
 // y el arranque con el sistema se controla en Configuración de Windows → Aplicaciones → Inicio.
@@ -241,13 +259,15 @@ function createWindow() {
     height: bounds.height ?? 820,
     x: bounds.x,
     y: bounds.y,
-    minWidth: 760,
+    // 800: por debajo de 768 la web esconde su cabecera (la barra de título en Windows y Linux).
+    minWidth: 800,
     minHeight: 520,
     title: "Talkern",
     icon: path.join(here, "..", "build", "icon.png"),
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#121316" : "#f5f7fa",
-    titleBarStyle: isMac ? "hiddenInset" : "default",
+    titleBarStyle: isMac ? "hiddenInset" : "hidden",
     trafficLightPosition: { x: 14, y: 14 },
+    ...(isMac ? {} : { titleBarOverlay: overlayColors(), autoHideMenuBar: true }),
     show: false,
     webPreferences: {
       preload: path.join(here, "preload.cjs"),
@@ -651,6 +671,13 @@ app.whenReady().then(() => {
   // Al suspender y despertar el equipo, la web lo sabe y se reconecta.
   powerMonitor.on("suspend", () => sendState("suspend"));
   powerMonitor.on("resume", () => sendState("resume"));
+  // Presencia como en Slack (2-12-2026): mientras el ordenador está en uso, aunque Talkern quede detrás, la web lo sabe
+  // (cada medio minuto) y la persona sigue «activa»; sin tocar el ordenador diez minutos, la web la pone ausente.
+  setInterval(() => {
+    if (powerMonitor.getSystemIdleTime() < 30) sendState("active");
+  }, 30_000);
+  // Con el tema del sistema, los botones de la ventana siguen el cambio de claro a oscuro.
+  nativeTheme.on("updated", refreshTitleBarOverlay);
   // Actualización automática: al arrancar y cada seis horas (desde la tienda, solo la versión mínima).
   autoUpdater.autoDownload = true;
   autoUpdater.channel = settings.channel;
