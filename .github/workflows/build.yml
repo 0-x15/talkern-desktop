@@ -75,12 +75,14 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
+      - name: Herramientas del paquete .rpm (rpmbuild)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rpm > /dev/null
       - name: Construye y sube a la Release en borrador
         run: pnpm release --linux
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Fusibles de Electron (cookies cifradas, sin modo Node ni --inspect)
-        # En Linux solo queda el AppImage: se extrae (sin FUSE) y se comprueba el ejecutable de dentro (0.2.2, 2-12-2026).
+        # De los tres paquetes de Linux (AppImage, .deb y .rpm) se comprueba el AppImage: se extrae (sin FUSE) y se mira el ejecutable de dentro (0.2.2, 2-12-2026).
         run: |
           APP=$(ls dist/*.AppImage | head -1); echo "AppImage: $APP"; chmod +x "$APP"
           "$APP" --appimage-extract > /dev/null
@@ -90,8 +92,13 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libnss3 libgtk-3-0 libasound2t64 libgbm1 > /dev/null
           APP=$(ls dist/*.AppImage | head -1); echo "AppImage: $APP"; chmod +x "$APP"
-          TALKERN_SMOKE=1 TALKERN_SMOKE_FILE="$PWD/humo.txt" xvfb-run -a "$APP" --appimage-extract-and-run --no-sandbox --disable-gpu
+          TALKERN_SMOKE=1 TALKERN_SMOKE_FILE="$PWD/humo.txt" TALKERN_SMOKE_METRICS_FILE="$PWD/metrics.json" xvfb-run -a "$APP" --appimage-extract-and-run --no-sandbox --disable-gpu
           cat humo.txt && grep -q "^ok" humo.txt
+          cat metrics.json
+      - name: Publica la memoria medida (metrics.json) en la Release
+        # La web la lee junto a los instaladores y la enseña en /descargar (hipótesis 7, 9-12-2026).
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: gh release upload "$GITHUB_REF_NAME" metrics.json --clobber
 
   # Windows solo firmado: el interruptor PUBLISH_WINDOWS=true se pone cuando la firma está configurada
   # (los secretos de la firma, según el proveedor elegido). Sin él, no se construye ni se publica.

@@ -4,7 +4,7 @@ La app de Talkern para Windows, Mac y Linux: una ventana propia que carga Talker
 
 - `pnpm install`
 - `pnpm start` (producción), `pnpm start:staging`, `pnpm start:local` (localhost:3001)
-- `pnpm run pack:dir` → app sin empaquetar en `dist/` para probar; `pnpm dist` → instaladores en `dist/` (DMG universal, instalador de Windows x64/arm64, AppImage y .deb)
+- `pnpm run pack:dir` → app sin empaquetar en `dist/` para probar; `pnpm dist` → instaladores en `dist/` (DMG universal, instalador de Windows x64/arm64, AppImage, .deb y .rpm)
 - `pnpm release` → construye y sube a la Release de GitHub (lo usa la CI; de ahí se actualizan las apps instaladas)
 
 Sin firma, Mac pide abrir con clic derecho → Abrir y Windows «Más información → Ejecutar de todos modos». Las firmas (Apple Developer, Azure Trusted Signing) se añaden con las variables de entorno de electron-builder.
@@ -20,7 +20,7 @@ Sin firma, Mac pide abrir con clic derecho → Abrir y Windows «Más informaci�
 
 1. Sube `version` en `package.json` (por ejemplo `0.1.1`; una beta, `0.2.0-beta.1`), commit a `main`.
 2. Etiqueta y sube la etiqueta: `git tag v0.1.1 && git push origin v0.1.1`.
-3. La CI crea la Release en borrador, construye el instalador de Linux (AppImage y .deb) y, si la firma está configurada, los de Windows (x64 y ARM) y Mac; los prueba (arranque del AppImage; instalación silenciosa en Windows y arranque) y publica la Release. Las apps instaladas se actualizan solas; una beta (`-beta.N`) solo llega a quien tenga «Recibir versiones beta».
+3. La CI crea la Release en borrador, construye los paquetes de Linux (AppImage, .deb y .rpm), mide la memoria en reposo del AppImage recién abierto y la publica en la Release como `metrics.json` (la web la enseña en /descargar) y, si la firma está configurada, los de Windows (x64 y ARM) y Mac; los prueba (arranque del AppImage; instalación silenciosa en Windows y arranque) y publica la Release. Las apps instaladas se actualizan solas; una beta (`-beta.N`) solo llega a quien tenga «Recibir versiones beta».
 4. Si algo falla, la Release se queda en borrador (no la ve nadie): corrige, borra la etiqueta y vuelve a etiquetar.
 
 **Nada se publica sin firma.** Un sistema sin firma configurada no se construye, y talkern.com lo enseña como «próximamente».

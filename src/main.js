@@ -291,11 +291,20 @@ function createWindow() {
       console.log(`smoke: ${what} ${win?.webContents.getURL() ?? ""}`);
       // En Windows la salida de consola de la app empaquetada no llega a la CI: el resultado va a un archivo.
       if (process.env.TALKERN_SMOKE_FILE) fs.writeFileSync(process.env.TALKERN_SMOKE_FILE, `${what}\n`);
+      // Memoria en reposo (hipótesis 7 de la simulación de mercado, 9-12-2026): la suma del conjunto de trabajo de todos los
+      // procesos de la app, con la ventana de inicio cargada desde hace unos segundos. La CI lo publica en la Release
+      // (metrics.json) y la web lo enseña en /descargar con la versión que lo midió: medido, no prometido.
+      if (what === "ok" && process.env.TALKERN_SMOKE_METRICS_FILE) {
+        const kb = app.getAppMetrics().reduce((sum, p) => sum + (p.memory?.workingSetSize ?? 0), 0);
+        const metrics = { version: app.getVersion(), measuredAt: new Date().toISOString(), rssMb: Math.round(kb / 1024), note: "arranque, ventana de inicio cargada, escritorio virtual sin GPU" };
+        fs.writeFileSync(process.env.TALKERN_SMOKE_METRICS_FILE, `${JSON.stringify(metrics)}\n`);
+      }
       quitting = true;
       quitConfirmed = true;
       app.quit();
     };
-    win.webContents.once("did-finish-load", () => done("ok"));
+    // Con medición de memoria, unos segundos después de cargar, para que la página se asiente.
+    win.webContents.once("did-finish-load", () => setTimeout(() => done("ok"), process.env.TALKERN_SMOKE_METRICS_FILE ? 4000 : 0));
     win.webContents.once("did-fail-load", (_e, code, desc) => done(`fallo ${code} ${desc}`));
     setTimeout(() => done("tiempo agotado"), 20_000);
   }
