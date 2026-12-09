@@ -94,7 +94,7 @@ jobs:
           APP=$(ls dist/*.AppImage | head -1); echo "AppImage: $APP"; chmod +x "$APP"
           TALKERN_SMOKE=1 TALKERN_SMOKE_FILE="$PWD/humo.txt" TALKERN_SMOKE_METRICS_FILE="$PWD/metrics.json" xvfb-run -a "$APP" --appimage-extract-and-run --no-sandbox --disable-gpu
           cat humo.txt && grep -q "^ok" humo.txt
-          cat metrics.json
+          cat metrics.json && grep -q '"method":"pss"' metrics.json # solo se publica la suma proporcional
       - name: Publica la memoria medida (metrics.json) en la Release
         # La web la lee junto a los instaladores y la enseña en /descargar (hipótesis 7, 9-12-2026).
         env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }

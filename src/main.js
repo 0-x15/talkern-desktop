@@ -291,21 +291,44 @@ function createWindow() {
       console.log(`smoke: ${what} ${win?.webContents.getURL() ?? ""}`);
       // En Windows la salida de consola de la app empaquetada no llega a la CI: el resultado va a un archivo.
       if (process.env.TALKERN_SMOKE_FILE) fs.writeFileSync(process.env.TALKERN_SMOKE_FILE, `${what}\n`);
-      // Memoria en reposo (hipótesis 7 de la simulación de mercado, 9-12-2026): la suma del conjunto de trabajo de todos los
-      // procesos de la app, con la ventana de inicio cargada desde hace unos segundos. La CI lo publica en la Release
-      // (metrics.json) y la web lo enseña en /descargar con la versión que lo midió: medido, no prometido.
+      // Memoria en reposo (hipótesis 7 de la simulación de mercado, 9-12-2026): todos los procesos de la app con la ventana de
+      // inicio cargada desde hace unos segundos. En Linux, la suma proporcional (Pss de /proc/<pid>/smaps_rollup, como smem):
+      // lo que los procesos comparten (el propio Electron, mapeado en cada uno) se cuenta una sola vez; la suma de los conjuntos
+      // de trabajo lo contaba una vez por proceso y salía inflada (1.000 MB con seis procesos en macOS, 9-12-2026). Donde no hay
+      // /proc queda esa suma, marcada «rss»; la CI solo publica la «pss» (metrics.json en la Release) y la web la enseña en
+      // /descargar con la versión que la midió: medido, no prometido.
       if (what === "ok" && process.env.TALKERN_SMOKE_METRICS_FILE) {
-        const kb = app.getAppMetrics().reduce((sum, p) => sum + (p.memory?.workingSetSize ?? 0), 0);
-        const metrics = { version: app.getVersion(), measuredAt: new Date().toISOString(), rssMb: Math.round(kb / 1024), note: "arranque, ventana de inicio cargada, escritorio virtual sin GPU" };
+        const procs = app.getAppMetrics();
+        const pssKb = (pid) => {
+          try {
+            const m = /^Pss:\s+(\d+) kB/m.exec(fs.readFileSync(`/proc/${pid}/smaps_rollup`, "utf8"));
+            return m ? Number(m[1]) : null;
+          } catch {
+            return null;
+          }
+        };
+        const pss = process.platform === "linux" ? procs.map((p) => pssKb(p.pid)) : [];
+        const usePss = pss.length > 0 && pss.every((v) => v !== null);
+        const kb = usePss ? pss.reduce((sum, v) => sum + v, 0) : procs.reduce((sum, p) => sum + (p.memory?.workingSetSize ?? 0), 0);
+        const metrics = { version: app.getVersion(), measuredAt: new Date().toISOString(), memoryMb: Math.round(kb / 1024), method: usePss ? "pss" : "rss", processes: procs.length, note: "arranque, ventana de inicio cargada, escritorio virtual sin GPU" };
         fs.writeFileSync(process.env.TALKERN_SMOKE_METRICS_FILE, `${JSON.stringify(metrics)}\n`);
       }
       quitting = true;
       quitConfirmed = true;
       app.quit();
     };
-    // Con medición de memoria, unos segundos después de cargar, para que la página se asiente.
-    win.webContents.once("did-finish-load", () => setTimeout(() => done("ok"), process.env.TALKERN_SMOKE_METRICS_FILE ? 4000 : 0));
-    win.webContents.once("did-fail-load", (_e, code, desc) => done(`fallo ${code} ${desc}`));
+    // Con medición de memoria, unos segundos después de cargar, para que la página se asiente. Un fallo de carga solo cuenta
+    // si es del marco principal, no es una navegación abortada (-3, como en el manejador general) y llega antes de cargar:
+    // con la espera de la medición, la página de inicio emitía un -3 tardío que hacía fallar el humo (visto en macOS, 9-12-2026).
+    let loaded = false;
+    win.webContents.once("did-finish-load", () => {
+      loaded = true;
+      setTimeout(() => done("ok"), process.env.TALKERN_SMOKE_METRICS_FILE ? 4000 : 0);
+    });
+    win.webContents.on("did-fail-load", (_e, code, desc, _url, isMainFrame) => {
+      if (loaded || !isMainFrame || code === -3) return;
+      done(`fallo ${code} ${desc}`);
+    });
     setTimeout(() => done("tiempo agotado"), 20_000);
   }
   win.webContents.session.setSpellCheckerLanguages(["es-ES", "en-US"]);
